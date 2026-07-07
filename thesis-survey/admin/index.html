@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Survey Admin — Response Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#16181D; --paper:#F7F4EC; --paper-dim:#EDE8DB;
+    --gold:#E3A72E; --green:#1F6E4F; --brick:#B23A2E;
+    --text:#24261F; --text-soft:#5B5D53; --line:rgba(22,24,29,0.12);
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--paper); color:var(--text); font-family:'Inter',sans-serif; }
+  h1,h2,h3 { font-family:'Sora',sans-serif; letter-spacing:-0.02em; }
+  .mono { font-family:'IBM Plex Mono',monospace; }
+
+  #login-screen { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .login-card { background:var(--paper-dim); border:1px solid var(--line); border-radius:16px; padding:40px; width:100%; max-width:340px; }
+  .login-card h1 { font-size:20px; margin-bottom:6px; }
+  .login-card p { font-size:13.5px; color:var(--text-soft); margin-bottom:22px; }
+  label { display:block; font-size:12.5px; font-weight:600; margin-bottom:6px; color:var(--text-soft); text-transform:uppercase; letter-spacing:0.03em; }
+  input { width:100%; padding:11px 13px; border:1px solid var(--line); border-radius:9px; font-size:14px; margin-bottom:16px; background:var(--paper); font-family:inherit; }
+  button { cursor:pointer; font-family:inherit; }
+  .btn-primary { width:100%; background:var(--ink); color:var(--paper); border:none; padding:12px; border-radius:9px; font-weight:600; font-size:14.5px; }
+  .btn-primary:hover { background:var(--brick); }
+  #login-error { color:var(--brick); font-size:13px; margin-bottom:12px; display:none; }
+
+  #app { display:none; max-width:920px; margin:0 auto; padding:40px 24px 80px; }
+  .top-row { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; flex-wrap:wrap; gap:12px; }
+  .top-row h2 { font-size:22px; }
+  .logout { background:none; border:none; color:var(--brick); font-size:13.5px; font-weight:600; cursor:pointer; }
+
+  .stat-row { display:flex; gap:14px; margin-bottom:30px; flex-wrap:wrap; }
+  .stat-card { background:var(--paper-dim); border:1px solid var(--line); border-radius:12px; padding:18px 22px; min-width:150px; }
+  .stat-card .n { font-family:'Sora',sans-serif; font-size:28px; font-weight:800; }
+  .stat-card .l { font-size:12px; color:var(--text-soft); margin-top:2px; }
+
+  .export-card { background:var(--ink); color:var(--paper); border-radius:14px; padding:22px 26px; display:flex; justify-content:space-between; align-items:center; margin-bottom:32px; flex-wrap:wrap; gap:14px; }
+  .export-card h3 { font-size:15.5px; margin-bottom:4px; }
+  .export-card p { font-size:12.5px; color:rgba(247,244,236,0.7); }
+  .export-btn { background:var(--gold); color:var(--ink); border:none; padding:11px 20px; border-radius:9px; font-weight:700; font-size:13.5px; }
+
+  .breakdown-grid { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+  .breakdown-card { background:var(--paper-dim); border:1px solid var(--line); border-radius:12px; padding:20px; }
+  .breakdown-card h4 { font-size:13px; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-soft); margin-bottom:14px; }
+  .breakdown-row { display:flex; justify-content:space-between; font-size:13.5px; padding:7px 0; border-bottom:1px solid var(--line); }
+  .breakdown-row:last-child { border-bottom:none; }
+  .empty { color:var(--text-soft); font-size:13.5px; text-align:center; padding:30px 0; }
+
+  @media (max-width:640px) { .breakdown-grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+  <div class="login-card">
+    <h1>Survey Admin</h1>
+    <p>Enter the admin password to view responses.</p>
+    <div id="login-error"></div>
+    <form id="login-form">
+      <label for="password">Password</label>
+      <input type="password" id="password" required autocomplete="current-password">
+      <button type="submit" class="btn-primary">Log in</button>
+    </form>
+  </div>
+</div>
+
+<div id="app">
+  <div class="top-row">
+    <h2>Response dashboard</h2>
+    <button class="logout" id="logout-btn">Log out</button>
+  </div>
+
+  <div class="stat-row" id="stat-row"></div>
+
+  <div class="export-card">
+    <div>
+      <h3>Export all responses</h3>
+      <p>Downloads a CSV with one row per respondent and one column per question — ready for SPSS or Excel.</p>
+    </div>
+    <button class="export-btn" id="export-btn">Download CSV</button>
+  </div>
+
+  <div class="breakdown-grid" id="breakdown-grid"></div>
+</div>
+
+<script>
+const API_BASE = '../api';
+const $ = (sel, el = document) => el.querySelector(sel);
+
+async function api(path, options = {}) {
+  const res = await fetch(`${API_BASE}/${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+}
+
+async function checkSession() {
+  try {
+    await api('auth.php');
+    showApp();
+  } catch {
+    showLogin();
+  }
+}
+
+function showLogin() {
+  $('#login-screen').style.display = 'flex';
+  $('#app').style.display = 'none';
+}
+
+function showApp() {
+  $('#login-screen').style.display = 'none';
+  $('#app').style.display = 'block';
+  loadSummary();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errBox = $('#login-error');
+  errBox.style.display = 'none';
+  try {
+    await api('auth.php', { method: 'POST', body: JSON.stringify({ password: $('#password').value }) });
+    showApp();
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.style.display = 'block';
+  }
+});
+
+$('#logout-btn').addEventListener('click', async () => {
+  await api('auth.php', { method: 'POST', body: JSON.stringify({ action: 'logout' }) });
+  showLogin();
+});
+
+$('#export-btn').addEventListener('click', () => {
+  window.location.href = `${API_BASE}/export.php`;
+});
+
+const LABELS = {
+  by_firm_type: 'By firm type', by_employees: 'By number of employees',
+  by_industry: 'By industry sector', by_position: "By respondent's position",
+};
+
+async function loadSummary() {
+  try {
+    const s = await api('summary.php');
+    $('#stat-row').innerHTML = `
+      <div class="stat-card"><div class="n">${s.total}</div><div class="l">Total responses</div></div>
+      <div class="stat-card"><div class="n mono" style="font-size:15px;">${s.latest_submitted ? new Date(s.latest_submitted).toLocaleString() : '—'}</div><div class="l">Latest submission</div></div>
+    `;
+
+    const grid = $('#breakdown-grid');
+    grid.innerHTML = '';
+    for (const [key, title] of Object.entries(LABELS)) {
+      const rows = s[key] || [];
+      const card = document.createElement('div');
+      card.className = 'breakdown-card';
+      card.innerHTML = `<h4>${title}</h4>` + (rows.length
+        ? rows.map(r => `<div class="breakdown-row"><span>${r.label}</span><span class="mono">${r.n}</span></div>`).join('')
+        : `<div class="empty">No data yet</div>`);
+      grid.appendChild(card);
+    }
+  } catch (err) {
+    $('#stat-row').innerHTML = `<p class="empty">${err.message}</p>`;
+  }
+}
+
+checkSession();
+</script>
+</body>
+</html>
